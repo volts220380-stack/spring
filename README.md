@@ -1,6 +1,6 @@
 # Анимация пружинного привода ВВ и трёхпозиционного разъединителя для Simple-SCADA
 
-**⬇ Скачать готовый результат:** [spring-scada-v1.0.zip](https://github.com/volts220380-stack/spring/releases/latest/download/spring-scada-v1.0.zip). В архиве все PNG/SVG/GIF/MP4 из `out/`, интерактивная модель (`index.html` + `drive.js`) и этот README. Все версии лежат на странице [Releases](https://github.com/volts220380-stack/spring/releases).
+**⬇ Скачать готовый результат:** [spring-main.zip](https://github.com/volts220380-stack/spring/archive/refs/heads/main.zip) — архив всего репозитория (около 55 МБ). Готовые картинки для Simple-SCADA лежат в папке `out/`, интерактивная модель — `index.html` + `drive.js` (открыть в браузере).
 
 ## Что в папке
 
