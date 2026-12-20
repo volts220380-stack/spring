@@ -1,0 +1,12 @@
+{
+  "name": "spring-drive-scada",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Анимированная мнемосхема: пружинный привод ВВ и привод трёхпозиционного разъединителя для Simple-SCADA",
+  "scripts": {
+    "export": "node export.js"
+  },
+  "devDependencies": {
+    "playwright": "^1.48.0"
+  }
+}

@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Пружинный привод ВВ и трёхпозиционный разъединитель — анимация для SCADA</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; background: #16181b; color: #dfe3e7; font: 14px/1.4 Arial, Helvetica, sans-serif; display: flex; flex-wrap: wrap; gap: 20px; padding: 20px; justify-content: center; }
+  #view { width: min(540px, 96vw); }
+  #view svg { width: 100%; height: auto; display: block; border-radius: 4px; box-shadow: 0 6px 24px #0008; }
+  .panel { width: 300px; display: flex; flex-direction: column; gap: 14px; }
+  h1 { font-size: 17px; margin: 0; }
+  fieldset { border: 1px solid #3a3f45; border-radius: 6px; padding: 10px 12px; display: flex; flex-wrap: wrap; gap: 8px; }
+  legend { color: #9aa4ae; padding: 0 4px; }
+  button { background: #2c3238; color: #e9edf1; border: 1px solid #4a525a; border-radius: 4px; padding: 8px 12px; cursor: pointer; font: inherit; }
+  button:hover:not(:disabled) { background: #39414a; }
+  button:disabled { opacity: .4; cursor: not-allowed; }
+  button.on { background: #7a1d1d; border-color: #c33; }
+  button.off { background: #1d5a33; border-color: #2c9a55; }
+  #log { font: 12px/1.5 monospace; background: #0e1012; border: 1px solid #333; border-radius: 6px; padding: 8px; height: 150px; overflow: auto; color: #9fb0bf; }
+  label { display: flex; gap: 6px; align-items: center; }
+  p.note { color: #8d969f; font-size: 12px; margin: 0; }
+</style>
+</head>
+<body>
+<div id="view"></div>
+<div class="panel">
+  <h1>Пружинный привод ВВ и трёхпозиционный разъединитель</h1>
+  <fieldset><legend>Выключатель (QF)</legend>
+    <button id="bCharge">Взвести пружину</button>
+    <button id="bClose" class="on">Включить (YC)</button>
+    <button id="bTrip" class="off">Отключить (YT)</button>
+    <label><input type="checkbox" id="auto" checked> Автовзвод после включения</label>
+  </fieldset>
+  <fieldset><legend>Трёхпозиционный разъединитель (QS)</legend>
+    <button id="dOn" class="on">Включить</button>
+    <button id="dOff" class="off">Отключить</button>
+    <button id="dEarth">Заземлить</button>
+  </fieldset>
+  <fieldset><legend>Вид</legend>
+    <button id="demo">▶ Демо-цикл</button>
+    <label><input type="checkbox" id="lbl" checked> Подписи узлов</label>
+    <label>Скорость <input type="range" id="spd" min="0.25" max="2" step="0.25" value="1"></label>
+  </fieldset>
+  <div id="log"></div>
+  <p class="note">Блокировки: включение ВВ только при взведённой пружине; операции разъединителем только при отключённом ВВ; заземление только из положения «Отключено».</p>
+</div>
+<script src="drive.js"></script>
+<script>
+(() => {
+  const D = window.Drive, $ = id => document.getElementById(id);
+  const ease = x => x < 0.5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2;
+  // базовое состояние
+  let st = { theta: D.TH1, chargedFlag: true, b: 0, ds: 0, dsMotor: 0, motor: 0, motorOn: false };
+  let anim = null, demo = false, demoT = 0, t0 = performance.now(), last = t0;
+
+  const log = m => { const d = new Date().toLocaleTimeString(); $('log').innerHTML = `[${d}] ${m}<br>` + $('log').innerHTML; };
+
+  function start(kind, extra = {}) {
+    anim = Object.assign({ kind, q: 0 }, extra);
+    anim.dur = { charge: 6, close: 1.0, trip: 0.8, ds: 3 }[kind];
+    anim.base = Object.assign({}, st);
+  }
+  function step(dt) {
+    if (!anim) return;
+    anim.q = Math.min(1, anim.q + dt / anim.dur);
+    const q = anim.q, b = anim.base;
+    if (anim.kind === 'charge') {
+      Object.assign(st, D.charging(q)); st.motor = b.motor + q * 21 * 1080;
+      if (q >= 1) { st.motorOn = false; st.chargedFlag = true; log('Пружина взведена, двигатель остановлен (SQ)'); }
+    } else if (anim.kind === 'close') {
+      Object.assign(st, D.closing(q));
+      if (q >= 1) { Object.assign(st, { theta: D.TH0, yc: false, closeLatch: 0, b: 1 }); log('Выключатель ВКЛЮЧЕН, удержан защёлкой отключения'); }
+    } else if (anim.kind === 'trip') {
+      Object.assign(st, D.tripping(q));
+      if (q >= 1) { Object.assign(st, { yt: false, tripLatch: 0, b: 0 }); log('Выключатель ОТКЛЮЧЕН'); }
+    } else if (anim.kind === 'ds') {
+      Object.assign(st, D.dsMove(anim.from, anim.to, q, b.dsMotor));
+      if (q >= 1) log('Разъединитель: ' + (anim.to === 1 ? 'ВКЛЮЧЕН' : anim.to === -1 ? 'ЗАЗЕМЛЁН' : 'ОТКЛЮЧЕН'));
+    }
+    if (q >= 1) {
+      const k = anim.kind; anim = null;
+      if (k === 'close' && $('auto').checked) { log('Автовзвод: пуск двигателя'); start('charge'); }
+    }
+  }
+  const busy = () => !!anim;
+  const cmd = {
+    charge() { if (busy() || st.chargedFlag) return; log('Пуск мотор-редуктора: взвод пружины'); start('charge'); },
+    close() { if (busy() || !st.chargedFlag || st.b > .5) return; log('Команда ВКЛ: YC, освобождение защёлки включения'); start('close'); },
+    trip() { if (busy() || st.b < .5) return; log('Команда ОТКЛ: YT, освобождение защёлки отключения'); start('trip'); },
+    ds(to) {
+      if (busy() || st.b > .5 || st.ds === to) return;
+      if (Math.abs(to - st.ds) > 1) return; // через «Отключено»
+      log('Разъединитель: пуск привода'); start('ds', { from: st.ds, to });
+    }
+  };
+  $('bCharge').onclick = cmd.charge; $('bClose').onclick = cmd.close; $('bTrip').onclick = cmd.trip;
+  $('dOn').onclick = () => cmd.ds(1); $('dOff').onclick = () => cmd.ds(0); $('dEarth').onclick = () => cmd.ds(-1);
+  $('demo').onclick = () => { demo = !demo; anim = null; demoT = 0; $('demo').textContent = demo ? '■ Стоп демо' : '▶ Демо-цикл'; if (!demo) st = Object.assign(D.stateAt(D.SCEN_LEN - 0.01), { motorOn: false, dsMotorOn: false }); };
+
+  function buttons() {
+    const dis = demo || busy();
+    $('bCharge').disabled = dis || st.chargedFlag;
+    $('bClose').disabled = dis || !st.chargedFlag || st.b > .5;
+    $('bTrip').disabled = dis || st.b < .5;
+    $('dOn').disabled = dis || st.b > .5 || st.ds !== 0;
+    $('dEarth').disabled = dis || st.b > .5 || st.ds !== 0;
+    $('dOff').disabled = dis || st.b > .5 || st.ds === 0;
+  }
+  function frame(now) {
+    const dt = Math.min(0.05, (now - last) / 1000) * +$('spd').value; last = now;
+    let s;
+    if (demo) { demoT += dt; s = D.stateAt(demoT, $('lbl').checked); }
+    else { step(dt); s = Object.assign({}, st, { t: (now - t0) / 1000, labels: $('lbl').checked }); }
+    $('view').innerHTML = D.render(s);
+    buttons();
+    requestAnimationFrame(frame);
+  }
+  // API для внешнего управления (например, из веб-элемента SCADA): Drive.cmd.close() и т.п.
+  D.cmd = cmd; D.getState = () => Object.assign({}, st);
+  log('Готово. Пружина взведена, ВВ отключен, QS отключен');
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
